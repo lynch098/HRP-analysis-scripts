@@ -146,8 +146,7 @@ def calculate(run, out_root):
         'method2':'River-adjacent: far_boundary_km; River-detached: near_boundary_km',
         'midpoint_definition':'Geometric midpoint of the distance interval, not a population-weighted centroid',
         'diffuse':'Undefined single distance; all individual zones recorded separately',
-        'scope':'Static classification, 80 Major + 295 Sub; no new classification or regression',
-        'type_column':'Legacy plotting code; HRP_type contains the current display names',
+        'scope':'Static classification, 80 major basins and 295 sub-basins',
         'interpretation':'Method 2 measures the outer reach for River-adjacent and the inner offset for River-detached',
         'zero_handling':'Keep zero; exclude from log distance without adding an epsilon'
     }, ensure_ascii=False, indent=2), encoding='utf-8')

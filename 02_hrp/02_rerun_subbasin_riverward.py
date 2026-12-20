@@ -71,7 +71,7 @@ def start_run(kind, master):
     (out / "config.json").write_text(json.dumps(dict(
         source_master=str(MASTER), source_profiles=str(HRP_RUN), population_dir=str(POP_DIR),
         n_units=len(master), years=YEARS, periods=PERIODS,
-        definitions=__doc__, stats="Classical two-sided MK with ties; Theil-Sen 95% CI; BH FDR within Sub and each period. No temporal autocorrelation correction."
+        definitions=__doc__, stats="Two-sided Mann-Kendall test with tie correction; Theil-Sen slope with 95% CI; Benjamini-Hochberg FDR across sub-basins within each period"
     ), ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Units: {len(master)}; output: {out}", flush=True)
     return out
@@ -471,7 +471,7 @@ def get_distance_template(basin_name, basin_fp, river_fp, basin_geom):
     if cache_fp.exists() and not FORCE_RECALCULATE_DISTANCE:
         cached = load_distance_cache(cache_fp, signature)
         if cached is not None:
-            print("  ✓ valid distance cache reused")
+            print("  valid distance cache reused")
             return cached, signature
 
     print("  Building pixel-level distance template...")
@@ -518,7 +518,7 @@ def get_distance_template(basin_name, basin_fp, river_fp, basin_geom):
     )
 
     os.replace(temp_fp, cache_fp)
-    print("  ✓ distance cache saved")
+    print("  distance cache saved")
 
     return (
         {

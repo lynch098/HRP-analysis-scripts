@@ -36,9 +36,6 @@ PERSIST_YEARS = 3
 P1, P2 = (1990, 2005), (2006, 2020)
 ALPHA = 0.05
 N_BANDS = 100
-# Provisional endorheic roster: verify against basin attributes before interpreting this summary.
-ENDORHEIC_MAJORS = {"ABHE_BAD", "CHUY", "CUVELAI", "OKAVANGO", "RHARSA", "TARIM_HE", "URAL",
-                    "VOLGA", "KURA"}
 BELT_CSV = RUN_DIR / "hydroclimatic_belts" / "basin_belts.csv"
 TYPES = ["Near-river", "Dispersion", "Far-river"]
 ABBR = {"Near-river": "N", "Dispersion": "D", "Far-river": "F", "REVIEW": "R"}
@@ -231,11 +228,11 @@ def main(run_arg=None):
         raise ValueError(f"No region for: {st.unit_key[st.region.isna()].tolist()[:10]}")
     an = an.merge(reg[["unit_key", "region"]], on="unit_key", how="left")
     maj = st.level == "major"
-    print(f"Majors: North {(st.region[maj] == 'North').sum()}, South {(st.region[maj] == 'South').sum()} "
-          f"(SI: 28 / 52); sub-basins: North {(st.region[~maj] == 'North').sum()}, "
+    print(f"Majors: North {(st.region[maj] == 'North').sum()}, South {(st.region[maj] == 'South').sum()}"
+          f"; sub-basins: North {(st.region[~maj] == 'North').sum()}, "
           f"South {(st.region[~maj] == 'South').sum()}")
     cross = reg[(reg.level == "major") & reg.crosses_boundary].sort_values("south_area_ratio")
-    print("Major basins crossing the boundary (compare with SI Fig. S14): "
+    print("Major basins crossing the boundary: "
           + ", ".join(f"{r.unit_key} {100 * r.south_area_ratio:.0f}% South -> {r.region}" for r in cross.itertuples()))
     differ = reg[reg.differs_from_parent]
     print(f"Sub-basins whose region differs from their major basin: {len(differ)}"
@@ -412,13 +409,6 @@ def main(run_arg=None):
             rows.append(dict(region=region, n=len(gg), **{t: int(c.get(t, 0)) for t in TYPES}))
         rule_comp = pd.DataFrame(rows)
 
-    # Provisional endorheic roster: verify against basin attributes before interpreting this summary.
-    mj = st[maj].copy()
-    mj["endorheic"] = mj.unit_key.isin(ENDORHEIC_MAJORS)
-    endo = pd.DataFrame([dict(group="endorheic" if e else "exorheic", n=len(g),
-                              far=int((g.HRP_type == "Far-river").sum()),
-                              far_pct=pct((g.HRP_type == "Far-river").sum(), len(g)))
-                         for e, g in mj.groupby("endorheic")])
     belts = pd.DataFrame()
     if BELT_CSV:
         b = pd.read_csv(BELT_CSV)
@@ -428,104 +418,17 @@ def main(run_arg=None):
         belts = bb.groupby(["level", "belt"]).HRP_type.value_counts().unstack(fill_value=0).reset_index()
 
 
-    def c(level, region, t):
-        r = comp[(comp.level == level) & (comp.region == region)].iloc[0]
-        return int(r[t]), r[f"pct_{t}"], int(r.n)
-
-    am = ann_mean[(ann_mean.level == "major") & (ann_mean.region == "All")].iloc[0]
-    tm = tsum[(tsum.level == "major")].set_index("region")
-    shm = shares[(shares.level == "major") & (shares.region == "All")].set_index("type")
-    em = endo.set_index("group")
-    gs = gsum[(gsum.level == "major") & (gsum.region == "All")].set_index("type")
-    gsr = gser.set_index(["type", "region"])
-    spr = share_periods[(share_periods.level == "major") & (share_periods.type == "All")].set_index("region")
-    gp = gper[gper.measure == "slope"].set_index("region")
-
-    def fmt_trend(t, region):
-        if (t, region) not in gsr.index:
-            return "n/a"
-        r = gsr.loc[(t, region)]
-        return f"{r.slope_x100_per_yr:+.3f} (x100 per yr), MK p={r.mk_p:.3g}"
-
-    numbers = [
-        ("Abstract", "Near-river share of major basins, annual mean +- SD", "42.7 +- 2.3%",
-         f"{am['pct_Near-river_mean']:.1f} +- {am['pct_Near-river_std']:.1f}%"),
-        ("Abstract", "Dispersion share of major basins, annual mean +- SD", "46.3 +- 2.3%",
-         f"{am['pct_Dispersion_mean']:.1f} +- {am['pct_Dispersion_std']:.1f}%"),
-        ("Results", "Major basins, static Near / Dispersion / Far", "37 / 34 / 9",
-         " / ".join(str(c("major", "All", t)[0]) for t in TYPES)),
-        ("Results", "Global North majors, Near / Dispersion / Far", "20 / 6 / 2",
-         " / ".join(str(c("major", "North", t)[0]) for t in TYPES) + f" (n = {c('major', 'North', TYPES[0])[2]})"),
-        ("Results", "Global South majors, Near / Dispersion / Far", "17 / 28 / 7",
-         " / ".join(str(c("major", "South", t)[0]) for t in TYPES) + f" (n = {c('major', 'South', TYPES[0])[2]})"),
-        ("Results", "Near-river share, North vs South majors", "",
-         f"{c('major', 'North', 'Near-river')[1]:.1f}% vs {c('major', 'South', 'Near-river')[1]:.1f}%, "
-         f"Fisher p={tests[0]['p']:.3g}"),
-        ("Results", "Dispersion share, North vs South majors", "",
-         f"{c('major', 'North', 'Dispersion')[1]:.1f}% vs {c('major', 'South', 'Dispersion')[1]:.1f}%, "
-         f"Fisher p={tests[1]['p']:.3g}"),
-        ("Results", "Near-river / Dispersion / Far-river, majors + sub-basins", "82 / 85 / 22 (80 + 109)",
-         " / ".join(str(c("major+sub", "All", t)[0]) for t in TYPES) + f" ({len(st)} units)"),
-        ("Results", "Near-river majors with >= 30% in concentrated zones", "> 62%",
-         f"{shm.loc['Near-river', 'n_at_least_cutoff']}/{shm.loc['Near-river', 'n']} "
-         f"({shm.loc['Near-river', 'pct_at_least_cutoff']:.1f}%)"),
-        ("Results", "Far-river majors with >= 30% in concentrated zones", "two-thirds",
-         f"{shm.loc['Far-river', 'n_at_least_cutoff']}/{shm.loc['Far-river', 'n']} "
-         f"({shm.loc['Far-river', 'pct_at_least_cutoff']:.1f}%)"),
-        ("Results", "Far-river share, endorheic vs exorheic majors (check ENDORHEIC_MAJORS)", "33.3% vs 8.5%",
-         f"{em.loc['endorheic', 'far_pct']:.1f}% ({em.loc['endorheic', 'far']}/{em.loc['endorheic', 'n']}) vs "
-         f"{em.loc['exorheic', 'far_pct']:.1f}% ({em.loc['exorheic', 'far']}/{em.loc['exorheic', 'n']})"),
-        ("Results", f"Majors keeping one type 1990-2020 (persistent, >= {PERSIST_YEARS} yr)", "75.0%",
-         f"{tm.loc['All', 'unchanged_persistent_pct']:.1f}% (raw: {tm.loc['All', 'unchanged_raw_pct']:.1f}%)"),
-        ("Results", "Majors changing type at least once, South vs North (persistent)", "28.8% vs 17.9%",
-         f"{tm.loc['South', 'persistent_changed_pct']:.1f}% vs {tm.loc['North', 'persistent_changed_pct']:.1f}% "
-         f"(raw: {tm.loc['South', 'raw_changed_pct']:.1f}% vs {tm.loc['North', 'raw_changed_pct']:.1f}%)"),
-        ("Results", "Gini rose significantly in Near-river majors", "51.35%",
-         f"{gs.loc['Near-river', 'sig_increase_pct']:.1f}%"),
-        ("Results", "Initial mean Gini of Near-river majors", "0.425",
-         f"{gs.loc['Near-river', 'mean_gini_first_year']:.3f}"),
-        ("Results", "Gini rose significantly in Far-river majors", "55.56%",
-         f"{gs.loc['Far-river', 'sig_increase_pct']:.1f}%"),
-        ("Results", "Dispersion majors, significant increase / decrease in Gini", "41.18% / 38.24%",
-         f"{gs.loc['Dispersion', 'sig_increase_pct']:.1f}% / {gs.loc['Dispersion', 'sig_decrease_pct']:.1f}%"),
-        ("Results", "South Near-river majors, trend of mean Gini", "+0.03% per yr (p < 0.05)",
-         fmt_trend("Near-river", "South")),
-        ("Results", "South Dispersion majors, trend of mean Gini", "-0.03% per yr (p < 0.001)",
-         fmt_trend("Dispersion", "South")),
-        ("Results", "Concentrated-zone share, South majors, P1 -> P2 (pooled; check Fig. 2b definition)",
-         "41.06% -> 45.36%",
-         f"{spr.loc['South', 'pooled_P1']:.2f}% -> {spr.loc['South', 'pooled_P2']:.2f}% "
-         f"(basin mean {spr.loc['South', 'basin_mean_P1']:.2f}% -> {spr.loc['South', 'basin_mean_P2']:.2f}%)"),
-        ("Results", "Concentrated-zone share, North majors, P1 -> P2 (pooled; check Fig. 2b definition)",
-         "36.58% -> 36.63%",
-         f"{spr.loc['North', 'pooled_P1']:.2f}% -> {spr.loc['North', 'pooled_P2']:.2f}% "
-         f"(basin mean {spr.loc['North', 'basin_mean_P1']:.2f}% -> {spr.loc['North', 'basin_mean_P2']:.2f}%)"),
-        ("Results", "Mean annual Gini change larger in P2 than P1 (Theil-Sen per basin)", "both regions",
-         "; ".join(f"{rg}: {gp.loc[rg, 'mean_P1']:+.5f} -> {gp.loc[rg, 'mean_P2']:+.5f}, Wilcoxon p={gp.loc[rg, 'wilcoxon_p']:.3g}"
-                   for rg in ("North", "South"))),
-    ]
-    numbers = pd.DataFrame(numbers, columns=["section", "statement", "manuscript_value", "new_value"])
-
-    not_covered = pd.DataFrame([
-        ("Fig. 1c Pareto fits", "Fitting procedure not specified in Methods; needs the original script."),
-        ("Fig. 1d settlement distance vs basin area", "Definition of agglomeration distance needs the original script."),
-        ("Fig. 2b", "Concentrated-zone share computed here two ways (pooled and basin mean); check against the original definition."),
-        ("Fig. 1a hydroclimatic belts", "Provide BELT_CSV to compute belt composition."),
-        ("Flood exposure (Fig. 3, SI Figs. S9-S12)", "Exposure indices unchanged; regroup by the new HRP types and regions."),
-        ("Riverward distance trends (Fig. 1e, R1D)", "Separate pixel analysis; only the type labels and regions change."),
-    ], columns=["item", "note"])
-
     unit_cols = ["unit_key", "set", "level", "region", "south_area_ratio", "HRP_type", "type_margin_pp",
                  "share", "share_P1", "share_P2", "raw_transitions", "persistent_status", "persistent_transitions",
                  "first_persistent_change", "persistent_path", "annual_sequence", "gini_first", "gini_last",
                  "gini_slope_per_yr", "gini_mk_p", "gini_trend", "slope_P1", "slope_P2"]
     units = st[[c for c in unit_cols if c in st]].rename(columns={"share": SHARE_COL})
-    sheets = [("Manuscript numbers", numbers), ("Tests", pd.DataFrame(tests)), ("Regions", reg),
+    sheets = [("Tests", pd.DataFrame(tests)), ("Regions", reg),
               ("Units", units), ("Composition", comp), ("Annual composition", ann_mean),
               ("Annual composition by year", ann_comp), ("Transitions", tsum),
               ("Transitions by year", trans_years), ("Shares", shares), ("Shares by period", share_periods),
               ("Gini summary", gsum), ("Gini type-region trends", gser), ("Gini period change", gper),
-              ("Rule networks", rule_comp), ("Endorheic", endo), ("Belts", belts), ("Not covered", not_covered)]
+              ("Rule networks", rule_comp), ("Belts", belts)]
     for name, frame in sheets:
         frame.to_csv(out / f"{name.lower().replace(' ', '_').replace('-', '_')}.csv", index=False,
                      encoding="utf-8-sig")
@@ -539,11 +442,10 @@ def main(run_arg=None):
     (out / "config.json").write_text(json.dumps(dict(
         run_dir=str(run_dir), south_shp=str(SOUTH_SHP), area_crs=AREA_CRS, south_threshold=SOUTH_THRESHOLD,
         share_col=SHARE_COL, share_cutoff=SHARE_CUTOFF, persist_years=PERSIST_YEARS, P1=P1, P2=P2,
-        alpha=ALPHA, endorheic=sorted(ENDORHEIC_MAJORS), belt_csv=str(BELT_CSV)), indent=2), encoding="utf-8")
+        alpha=ALPHA, belt_csv=str(BELT_CSV)), indent=2), encoding="utf-8")
 
-    print("\nManuscript numbers:")
-    for r in numbers.itertuples():
-        print(f"  {r.statement}\n      manuscript: {r.manuscript_value or '-'} | new: {r.new_value}")
+    print("\nStatic composition:\n" + comp.to_string(index=False))
+    print("\nRegional tests:\n" + pd.DataFrame(tests).to_string(index=False))
     print(f"\nFinished in {time.time() - t0:.0f} s: {out}")
 
 

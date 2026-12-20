@@ -1,0 +1,13 @@
+geopandas
+numpy
+pandas
+scipy
+shapely>=2
+pyproj
+rasterio
+pyogrio
+openpyxl
+pymannkendall
+statsmodels
+seaborn
+matplotlib

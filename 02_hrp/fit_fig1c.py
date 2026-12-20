@@ -150,8 +150,6 @@ def main(run_dir):
         modeled_tail_mean=('modeled_tail_beyond_100','mean'))
     summary.to_csv(out/'pareto_type_summary.csv',encoding='utf-8-sig')
     result[result.fit_status.ne('CONVERGED')].to_csv(out/'fit_review.csv',index=False,encoding='utf-8-sig')
-    print('\nFinished. CONVERGED means optimizer convergence, not an adequate scientific fit.')
-    print('Send pareto_parameters.csv, pareto_type_summary.csv and fit_review.csv for review.')
     print(out)
 
 

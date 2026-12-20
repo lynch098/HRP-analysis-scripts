@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 
-FE_SCRIPT = Path(__file__).resolve().with_name("flood_exposure_v3_3_reviewed.py")
+FE_SCRIPT = Path(__file__).resolve().with_name("flood_exposure.py")
 OUT_DIR = Path(_DATA_PATHS["FLOOD_AREA_OUTPUT_ROOT"])
 WORKERS = 3
 GROUPS = ""
@@ -33,7 +33,7 @@ def _p(x):
     return Path(s) if s not in ("", ".") else None
 
 
-FE_PATH = _p(FE_SCRIPT) or Path(__file__).resolve().parent / "flood_exposure_v3.py"
+FE_PATH = _p(FE_SCRIPT) or Path(__file__).resolve().parent / "flood_exposure.py"
 if not FE_PATH.is_file():
     sys.exit(f"Exposure module not found: {FE_PATH}. Check FE_SCRIPT.")
 sys.path.insert(0, str(FE_PATH.parent))

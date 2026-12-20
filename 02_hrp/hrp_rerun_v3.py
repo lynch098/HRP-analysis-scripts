@@ -33,6 +33,7 @@ from scipy.spatial import cKDTree
 
 
 NETWORK_RUN = Path(_DATA_PATHS["NETWORK_RUN"])
+MAJOR_INPUTS = Path(_DATA_PATHS["MAJOR_HRP_INPUTS"])  # from 01_networks/correct_negro_boundary.py
 POP_DIR = Path(_DATA_PATHS["POP_DIR"])
 POP_PATTERN = "GlobPOP_Count_30arc_{year}_I32.tiff"
 OUTPUT_ROOT = Path(_DATA_PATHS["HRP_OUTPUT_ROOT"])
@@ -41,18 +42,15 @@ OUTPUT_ROOT = Path(_DATA_PATHS["HRP_OUTPUT_ROOT"])
 UNIT_SETS = {
     "sub": dict(table=NETWORK_RUN / "04_subbasin_master.csv", id="unit_key",
                 basin="basin_shp", river="river_shp", level="sub"),
-    "major": dict(table=NETWORK_RUN / "06_major_rule_networks.csv", id="major",
+    "major": dict(table=MAJOR_INPUTS, id="major",
                   basin="basin_shp", river="river_shp_original", level="major"),
-    "major_rule": dict(table=NETWORK_RUN / "06_major_rule_networks.csv", id="major",
+    "major_rule": dict(table=MAJOR_INPUTS, id="major",
                        basin="basin_shp", river="river_shp", level="major"),
 }
 SCENARIOS = {
     "main": ["major", "sub"],
     "rule_networks": ["major_rule", "sub"],
 }
-
-
-LEGACY_TYPES = {}
 
 
 YEARS = list(range(1990, 2021))
@@ -682,19 +680,6 @@ def annual_counts(annual):
     return out.merge(pd.concat(changes), on=["level", "year"], how="left")
 
 
-def legacy_comparison(static):
-    rows = []
-    for name, cfg in LEGACY_TYPES.items():
-        p = Path(cfg["path"])
-        old = (pd.read_excel(p, sheet_name=cfg.get("sheet", 0))
-               if p.suffix.lower() in (".xlsx", ".xls") else pd.read_csv(p))
-        old = old.set_index(old[cfg["id"]].astype(str))[cfg["type"]]
-        s = static[static.set == name].copy()
-        s["legacy_type"] = s.unit_key.map(old)
-        rows.append(s[["unit_key", "set", "HRP_type", "legacy_type"]])
-    return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
-
-
 DEFINITIONS = [
     ("Concentration index S", "Population share (%) of each 1% distance interval; forward "
                               "difference of the cumulative profile from P(0)=0. Same for "
@@ -702,7 +687,7 @@ DEFINITIONS = [
     ("Threshold", "T = Q3 + 1.5*IQR, computed once from the current units and fixed across years."),
     ("High state", ">= T" if HIGH_IF_EQUAL else "> T"),
     ("Runs", f"Runs shorter than {MIN_RUN} intervals removed, neighbouring runs of the same "
-             "state merged (original classify_series). Near-river: one agglomeration and the "
+             "state merged. Near-river: one agglomeration and the "
              "first retained run is high. Far-river: one agglomeration, not first. Dispersion: "
              "none or several (dispersion_kind)."),
     ("Static profile", "Mean of the annual interval populations over all years, normalised."),
@@ -720,8 +705,7 @@ DEFINITIONS = [
     ("strict_run_share_pct", f"Population in uninterrupted high runs of >= {MIN_RUN} "
                              "intervals / population within Reff."),
     ("above_threshold_share_pct", f"Population in all intervals with S >= T / population "
-                                  f"within Reff; NaN when fewer than {MIN_RUN} such intervals. "
-                                  "This is the original 'concentrated zone' definition."),
+                                  f"within Reff; NaN when fewer than {MIN_RUN} such intervals."),
     ("Full-basin population", "Valid population of the basin under the same allocation."),
     ("type_margin_pp", "Smallest |S - T| (percentage points) among intervals whose high/low "
                        "state, flipped alone, would change the HRP type. Small values mean "
@@ -764,7 +748,6 @@ def write_scenario(out, name, units, profiles, audits, extra):
                                    ("Near-river", "Dispersion", "Far-river", "REVIEW")}))
     summary = pd.DataFrame(summary)
     counts = annual_counts(annual)
-    legacy = legacy_comparison(static)
     aud = pd.DataFrame([dict(unit_key=k, **audits[k]) for k in units.unit_key])
     notes = pd.DataFrame(DEFINITIONS + [
         ("Threshold used", f"policy={THRESHOLD_POLICY}, sample={THRESHOLD_SAMPLE}"),
@@ -772,8 +755,6 @@ def write_scenario(out, name, units, profiles, audits, extra):
     frames = [("Static HRP", static), ("Annual HRP", annual), ("Annual types", wide.reset_index()),
               ("Thresholds", table), ("Threshold choices", summary), ("Annual counts", counts),
               ("Profile audit", aud), ("Definitions", notes)]
-    if not legacy.empty:
-        frames.append(("Legacy comparison", legacy))
     for sheet, frame in frames:
         frame.to_csv(out / f"{sheet.lower().replace(' ', '_')}.csv", index=False,
                      encoding="utf-8-sig")
@@ -904,7 +885,7 @@ def main(scenarios=None, convergence_n=0):
     low = [f"{k[0]}:{k[1]}" for k, v in audits.items() if not v["precision_ok"]]
     if low:
         print(f"WARNING {len(low)} units below the target sampling density (marked "
-              f"precision_ok = False; treat as provisional): {', '.join(low[:10])}")
+              f"precision_ok = False): {', '.join(low[:10])}")
     results = {}
     for name in names:
         sel = units[units.set.isin(SCENARIOS[name])].reset_index(drop=True)

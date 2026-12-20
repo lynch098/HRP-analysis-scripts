@@ -41,26 +41,8 @@ from scipy.stats import (
 )
 
 
-BASE = Path(_DATA_PATHS["BASE"])
-
-
-MASTER_FILE = BASE / "dbf" / "cata-90" / "cata-90.xlsx"
-MASTER_SHEET = "Sheet4"
-MASTER_BASIN_COL = "basin"
-
-
-BASIN_MAIN = BASE / "basin-selected-renamed"
-RIVER_MAIN = BASE / "river-selected-renamed"
-
-
-BASIN_FIX2 = BASE / "basin-selected-renamed2"
-RIVER_FIX2 = BASE / "river-selected-renamed2"
-
-BASIN_FIX_H = BASE / "basin-selected-renamed-h"
-RIVER_FIX_H = BASE / "river-selected-renamed-h"
-
-
-GLOBPOP_DIR = BASE / "GlobPOP"
+MAJOR_INPUTS = Path(_DATA_PATHS["MAJOR_HRP_INPUTS"])  # from 01_networks/correct_negro_boundary.py
+GLOBPOP_DIR = Path(_DATA_PATHS["POP_DIR"])
 POP_PATTERN = re.compile(
     r"^GlobPOP_Count_30arc_(\d{4})_I32\.tiff$",
     re.IGNORECASE,
@@ -73,7 +55,7 @@ EXPECTED_N_YEARS = len(YEARS)
 EXPECTED_N_BASINS = 80
 
 
-OUT_DIR = BASE / "R1D_pixel_riverward_final"
+OUT_DIR = Path(_DATA_PATHS["MAJOR_TREND_OUTPUT_ROOT"])
 CACHE_DIR = OUT_DIR / "distance_cache"
 BASIN_YEAR_DIR = OUT_DIR / "basin_year"
 
@@ -182,7 +164,7 @@ def affine_equal(a, b, atol=1e-12):
 
 
 print("=" * 90)
-print("R1D PIXEL-LEVEL RIVERWARD ANALYSIS")
+print("PIXEL-LEVEL DISTANCE TREND ANALYSIS")
 print("=" * 90)
 print(f"Analysis version: {ANALYSIS_VERSION}")
 print(f"Output: {OUT_DIR}")
@@ -231,132 +213,26 @@ pd.DataFrame(raster_check_rows).to_csv(
     encoding="utf-8-sig",
 )
 
-print(f"✓ {EXPECTED_N_YEARS} annual rasters found and perfectly aligned")
+print(f"{EXPECTED_N_YEARS} annual rasters found and perfectly aligned")
 print(f"  CRS: {REF_CRS}")
 print(f"  Shape: {REF_HEIGHT} × {REF_WIDTH}")
 print(f"  Resolution: {abs(REF_TRANSFORM.a)}, {abs(REF_TRANSFORM.e)}")
 
 
-print("\nSTEP 2 — Reading official 80-basin master list")
+print("\nSTEP 2 — Reading basin and river inputs")
 
-if not MASTER_FILE.exists():
-    raise FileNotFoundError(f"Master file not found: {MASTER_FILE}")
+inputs = pd.read_csv(MAJOR_INPUTS)
+inputs["major"] = inputs["major"].map(clean_name)
+MASTER_BASINS = inputs["major"].tolist()
+if len(MASTER_BASINS) != EXPECTED_N_BASINS or inputs["major"].duplicated().any():
+    raise RuntimeError(f"Expected {EXPECTED_N_BASINS} unique major basins in {MAJOR_INPUTS}.")
 
-master_raw = pd.read_excel(MASTER_FILE, sheet_name=MASTER_SHEET)
-
-if MASTER_BASIN_COL not in master_raw.columns:
-    raise ValueError(
-        f"Column '{MASTER_BASIN_COL}' not found in {MASTER_FILE}.\n"
-        f"Columns: {master_raw.columns.tolist()}"
-    )
-
-master = (
-    master_raw[[MASTER_BASIN_COL]]
-    .dropna()
-    .copy()
-)
-master["basin_key"] = master[MASTER_BASIN_COL].map(clean_name)
-
-if master["basin_key"].duplicated().any():
-    dup = master.loc[master["basin_key"].duplicated(False), "basin_key"].tolist()
-    raise RuntimeError(f"Duplicate basin names in master list: {dup}")
-
-MASTER_BASINS = master["basin_key"].tolist()
-
-if len(MASTER_BASINS) != EXPECTED_N_BASINS:
-    raise RuntimeError(
-        f"Master list must contain exactly {EXPECTED_N_BASINS} unique basins; "
-        f"found {len(MASTER_BASINS)}."
-    )
-
-print(f"✓ Master list contains exactly {len(MASTER_BASINS)} unique major basins")
-print("  COLORADO and RIO_COLORADO are treated as separate basins.")
-
-
-def read_shp_folder(folder):
-    folder = Path(folder)
-    if not folder.exists():
-        return {}
-    return {
-        clean_name(fp.stem): fp
-        for fp in folder.glob("*.shp")
-    }
-
-
-def build_latest_map(main_folder, fix2_folder, fixh_folder):
-
-    resolved = {}
-    source = {}
-
-    for label, folder in [
-        ("main", main_folder),
-        ("renamed2", fix2_folder),
-        ("renamed-h", fixh_folder),
-    ]:
-        current = read_shp_folder(folder)
-        for key, fp in current.items():
-            resolved[key] = fp
-            source[key] = label
-
-    return resolved, source
-
-
-BASIN_MAP, BASIN_SOURCE = build_latest_map(
-    BASIN_MAIN,
-    BASIN_FIX2,
-    BASIN_FIX_H,
-)
-
-RIVER_MAP, RIVER_SOURCE = build_latest_map(
-    RIVER_MAIN,
-    RIVER_FIX2,
-    RIVER_FIX_H,
-)
-
-missing_basin = [b for b in MASTER_BASINS if b not in BASIN_MAP]
-missing_river = [b for b in MASTER_BASINS if b not in RIVER_MAP]
-
-if missing_basin or missing_river:
-    raise RuntimeError(
-        "Master-list shapefile resolution failed.\n"
-        f"Missing basin shapefiles: {missing_basin}\n"
-        f"Missing river shapefiles: {missing_river}"
-    )
-
-resolution_rows = []
-for basin in MASTER_BASINS:
-    resolution_rows.append(
-        {
-            "basin_name": basin,
-            "basin_shp": str(BASIN_MAP[basin]),
-            "basin_version": BASIN_SOURCE[basin],
-            "river_shp": str(RIVER_MAP[basin]),
-            "river_version": RIVER_SOURCE[basin],
-        }
-    )
-
-resolution_df = pd.DataFrame(resolution_rows)
-resolution_df.to_csv(
-    OUT_DIR / "00_master_input_resolution.csv",
-    index=False,
-    encoding="utf-8-sig",
-)
-
-print("\nSTEP 3 — Resolving latest basin/river shapefiles")
-print(f"✓ Resolved basin shapefiles: {len(resolution_df)} / 80")
-print(f"✓ Resolved river shapefiles: {len(resolution_df)} / 80")
-
-fix_used = resolution_df[
-    (resolution_df["basin_version"] != "main")
-    | (resolution_df["river_version"] != "main")
-]
-if len(fix_used):
-    print("\nLatest-version overrides used by the official 80-basin sample:")
-    print(
-        fix_used[
-            ["basin_name", "basin_version", "river_version"]
-        ].to_string(index=False)
-    )
+BASIN_MAP = {r.major: Path(r.basin_shp) for r in inputs.itertuples()}
+RIVER_MAP = {r.major: Path(r.river_shp_original) for r in inputs.itertuples()}
+missing = [str(p) for p in [*BASIN_MAP.values(), *RIVER_MAP.values()] if not p.is_file()]
+if missing:
+    raise FileNotFoundError(f"Missing input files: {missing[:5]}")
+print(f"Major basins: {len(MASTER_BASINS)}")
 
 
 ref_stat = REF_FILE.stat()
@@ -671,7 +547,7 @@ def get_distance_template(basin_name, basin_fp, river_fp, basin_geom):
     if cache_fp.exists() and not FORCE_RECALCULATE_DISTANCE:
         cached = load_distance_cache(cache_fp, signature)
         if cached is not None:
-            print("  ✓ valid distance cache reused")
+            print("  valid distance cache reused")
             return cached, signature
 
     print("  Building pixel-level distance template...")
@@ -718,7 +594,7 @@ def get_distance_template(basin_name, basin_fp, river_fp, basin_geom):
     )
 
     os.replace(temp_fp, cache_fp)
-    print("  ✓ distance cache saved")
+    print("  distance cache saved")
 
     return (
         {
@@ -820,7 +696,7 @@ def valid_existing_yearly(df, basin_name, signature):
 
 
 print("\n" + "=" * 90)
-print("STEP 4 — Pixel-level calculation for 80 major basins")
+print("STEP 3 — Pixel-level calculation for 80 major basins")
 print("=" * 90)
 
 all_basin_year = []
@@ -849,7 +725,7 @@ for i, basin_name in enumerate(MASTER_BASINS, start=1):
                 existing = pd.read_csv(basin_csv)
                 if valid_existing_yearly(existing, basin_name, signature):
                     yearly = existing
-                    print("  ✓ valid basin-year result reused")
+                    print("  valid basin-year result reused")
             except Exception:
                 yearly = None
 
@@ -877,10 +753,10 @@ for i, basin_name in enumerate(MASTER_BASINS, start=1):
             os.replace(tmp_csv, basin_csv)
 
         all_basin_year.append(yearly)
-        print(f"  ✓ finished in {time.time() - t0:.1f} s")
+        print(f"  finished in {time.time() - t0:.1f} s")
 
     except Exception as exc:
-        print(f"  ✗ FAILED: {exc}")
+        print(f"  FAILED: {exc}")
         failed_basins.append(
             {
                 "basin_name": basin_name,
@@ -1061,7 +937,7 @@ def bh_fdr(pvalues):
     return q
 
 
-print("\nSTEP 5 — Basin-level Theil–Sen + Mann–Kendall")
+print("\nSTEP 4 — Basin-level Theil–Sen + Mann–Kendall")
 
 trend_rows = []
 insufficient_years = []
@@ -1210,7 +1086,7 @@ if n_complete != EXPECTED_N_BASINS:
         )
 
 
-print("\nSTEP 6 — Global directional inference")
+print("\nSTEP 5 — Global directional inference")
 
 slopes = trend_df["theilsen_slope_km_decade"].to_numpy(dtype=float)
 slopes = slopes[np.isfinite(slopes)]
@@ -1305,7 +1181,7 @@ summary_lines = [
     "=" * 65,
     "",
     f"Analysis version: {ANALYSIS_VERSION}",
-    f"Official major basins: {int(g['n_basins'])}",
+    f"Major basins: {int(g['n_basins'])}",
     "",
     "Metric:",
     "D_bt = sum_i(P_bti * d_bi) / sum_i(P_bti)",
@@ -1324,12 +1200,9 @@ summary_lines = [
     "",
     f"FDR-significant riverward basins: {int(g['FDR_significant_riverward_n'])}",
     f"FDR-significant away basins: {int(g['FDR_significant_away_n'])}",
-    "",
-    "North/South inference was intentionally not run in this script;",
-    "resolve the complete 80-basin region classification first.",
 ]
 
-SUMMARY_FILE = OUT_DIR / "04_manuscript_ready_summary.txt"
+SUMMARY_FILE = OUT_DIR / "04_summary.txt"
 SUMMARY_FILE.write_text("\n".join(summary_lines), encoding="utf-8")
 
 
@@ -1341,7 +1214,6 @@ print(global_result.to_string(index=False))
 print("\n" + "=" * 90)
 print("OUTPUT FILES")
 print("=" * 90)
-print(f"00 input resolution : {OUT_DIR / '00_master_input_resolution.csv'}")
 print(f"00 raster check     : {OUT_DIR / '00_raster_grid_check.csv'}")
 print(f"00 diagnostics      : {DIAGNOSTIC_FILE}")
 if FAILED_FILE.exists():
@@ -1353,4 +1225,4 @@ print(f"02 basin trends     : {TREND_OUTPUT}")
 print(f"03 global test      : {GLOBAL_OUTPUT}")
 print(f"04 summary          : {SUMMARY_FILE}")
 print(f"distance cache      : {CACHE_DIR}")
-print("\n✓ ALL DONE")
+print("\nDone")

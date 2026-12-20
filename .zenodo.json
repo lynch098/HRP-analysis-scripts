@@ -1,0 +1,12 @@
+{
+  "title": "HRP analysis scripts",
+  "upload_type": "software",
+  "description": "<p>Analysis code for river networks, human–river proximity types and trends, and flood exposure.</p>",
+  "license": "cc-by-4.0",
+  "creators": [
+    {
+      "name": "Bao, Linxin",
+      "affiliation": "Institute of Geographic Sciences and Natural Resources Research, Chinese Academy of Sciences"
+    }
+  ]
+}

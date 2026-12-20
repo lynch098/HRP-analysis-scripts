@@ -41,7 +41,7 @@ from rasterio.windows import Window, from_bounds
 
 
 HRP_RUN = Path(_DATA_PATHS["HRP_RUN"])
-REGION_CSV = HRP_RUN / "downstream_20261019_165337/regions.csv"
+REGION_CSV = Path(_DATA_PATHS["REGION_CSV"])
 SOUTH_SHP = Path(_DATA_PATHS["SOUTH_SHP"])
 OUTPUT_ROOT = Path(_DATA_PATHS["FLOOD_OUTPUT_ROOT"])
 
@@ -101,10 +101,6 @@ WORKERS = 1
 METHOD_VERSION = "flood-exposure-v3.1-2026-10-19"
 GDP_METHOD_VERSION = "native-grid-gdp-v3.2-2026-10-20"
 TYPES = ["Near-river", "Dispersion", "Far-river"]
-OLD_VALUES = {
-    "south_Q2_pct": 80.47, "north_Q1_pct": 59.02, "Q2_dispersion_n": 61, "Q2_near_n": 39,
-    "near_first_interval_south": 1.38, "near_first_interval_north": 1.05,
-}
 HIST_KEY = "historical|WATCH|0"
 VALID_HAZ_KEY = "valid|hazard|0"
 VALID_WATER_KEY = "valid|water|0"
@@ -1235,12 +1231,11 @@ def metrics(E1, P1, E2, P2, y1, y2):
         ann = 100 * (np.power(fe, 1.0 / (y2 - y1)) - 1)
         RE = np.where(E1 > 0, E2 / E1, np.nan)
         RP = np.where(P1 > 0, P2 / P1, np.nan)
-        arch = np.where(P1 - E1 != 0, (E2 - P2) / (E1 - P1), np.nan)
     zero = E1 <= MIN_BASE_EXPOSED
     status = np.where(~zero, "ok", np.where(E2 > 0, "new_exposure", "zero_at_both_endpoints"))
     return dict(E1=E1, P1=P1, E2=E2, P2=P2, share1_pct=100 * e1, share2_pct=100 * e2,
                 change_fe=fe, change_fe_annual_pct=ann, dE=E2 - E1, dshare_pp=100 * (e2 - e1),
-                R_E=RE, R_P=RP, archived_index=arch, zero_base=zero, zero_status=status,
+                R_E=RE, R_P=RP, zero_base=zero, zero_status=status,
                 low_base=E1 < LOW_BASE_FLAG)
 
 
@@ -1541,7 +1536,7 @@ def summaries(units, idx, gdp, decomp, gcm_tab):
     y1, y2 = HIST_YEARS[0], HIST_YEARS[-1]
     sh = ix[(ix.scenario == "historical") & (ix.y1 == y1) & (ix.y2 == y2)].copy()
     S["s12_units"] = sh[["unit_key", "level", "major", "region", "HRP_type", "share1_pct", "share2_pct",
-                         "dshare_pp", "R_E", "R_P", "change_fe", "archived_index", "E1", "E2", "P1", "P2"]]
+                         "dshare_pp", "R_E", "R_P", "change_fe", "E1", "E2", "P1", "P2"]]
     s12, t12 = [], []
     for v in ["share1_pct", "share2_pct", "dshare_pp", "R_E", "change_fe"]:
         d = describe(expand(sh), v, ["level", "HRP_type", "region"])
@@ -1609,131 +1604,6 @@ def summaries(units, idx, gdp, decomp, gcm_tab):
     return S
 
 
-def manuscript_numbers(S, units):
-    rows = []
-
-    def add(item, where, old, new, basis=""):
-        rows.append(dict(item=item, location=where, manuscript_value=old, new_value=new, basis=basis))
-
-    mj = units[units.level == "major"]
-    add("Majors North / South", "SI Table 1; all regional tests", "28 / 52",
-        f"{(mj.region == 'North').sum()} / {(mj.region == 'South').sum()}", "regions.csv in use")
-    s12 = S["s12_stats"]
-
-    def med(var, lev, reg, ht="All"):
-        r = s12[(s12.variable == var) & (s12.level == lev) & (s12.region == reg) & (s12.HRP_type == ht)]
-        return (float(r["median"].iloc[0]), int(r.n.iloc[0])) if len(r) else (np.nan, 0)
-
-    def tp(var, ht="All"):
-        t = S["s12_tests"]
-        r = t[(t.variable == var) & (t.HRP_type == ht)]
-        return float(r.MW_p.iloc[0]) if len(r) else np.nan
-
-    for lev in ["major", "major+sub"]:
-        for var, label, where, old in [
-                ("dshare_pp", f"Median change in exposed share {HIST_YEARS[0]}-{HIST_YEARS[-1]} (pp), South [X] / North [Y]",
-                 "Results, flood paragraph 1", "[X] / [Y]"),
-                ("share2_pct", f"Median exposed share {HIST_YEARS[-1]} (%), South / North", "Abstract; Results; Fig. S12",
-                 "South higher"),
-                ("R_E", f"Median growth of exposed population E{HIST_YEARS[-1]}/E{HIST_YEARS[0]}, South / North",
-                 "Abstract; Results; Fig. S12", "South greater"),
-                ("change_fe", f"Median change_fe {HIST_YEARS[0]}-{HIST_YEARS[-1]}, South / North", "Results; Fig. 3a",
-                 "")]:
-            (a, na), (b, nb) = med(var, lev, "South"), med(var, lev, "North")
-            add(f"{label}, {lev}", where, old, f"{a:.3f} (n={na}) / {b:.3f} (n={nb})", f"MW p (majors) = {tp(var):.3g}")
-    vn = S["fig3a_valid_n"]
-    for lev in ["major", "sub", "major+sub"]:
-        recs = vn[vn.level == lev].to_dict("records")
-        add(f"Units with a defined {FIG3A_INTERVAL[0]}-{FIG3A_INTERVAL[1]} index, {lev}", "Fig. 3a and S9 denominators", "",
-            "; ".join(f"{r['region']}: {int(r.get('ok', 0))} defined, {int(r.get('new_exposure', 0))} new exposure, "
-                      f"{int(r.get('zero_at_both_endpoints', 0))} zero exposure at both endpoints" for r in recs),
-            "units with zero baseline exposure have no index and are reported separately")
-    if "fig3a_counts" in S:
-        c = S["fig3a_counts"]
-
-        def pq(lev, reg, q, ht="All"):
-            r = c[(c.level == lev) & (c.region == reg) & (c.quadrant == q) & (c.HRP_type == ht)]
-            return (float(r.pct.iloc[0]), int(r.n.iloc[0]), int(r.n_group.iloc[0])) if len(r) else (np.nan, 0, 0)
-
-        p, n, N = pq("major+sub", "South", "Q2")
-        add("South basins in Quadrant II (major+sub, %)", "Results; Fig. 3a", OLD_VALUES["south_Q2_pct"],
-            f"{p:.2f} ({n}/{N})", f"interval {FIG3A_INTERVAL}, GDP threshold {GDP_THRESHOLD:g}; N = units with a defined index and valid GDP")
-        p, n, N = pq("major+sub", "North", "Q1")
-        add("North basins in Quadrant I (major+sub, %)", "Results; Fig. 3a", OLD_VALUES["north_Q1_pct"],
-            f"{p:.2f} ({n}/{N})", f"interval {FIG3A_INTERVAL}; N = units with a defined index and valid GDP")
-        q2 = c[(c.level == "major+sub") & (c.quadrant == "Q2") & (c.HRP_type != "All")].groupby("HRP_type").n.sum()
-        add("Quadrant II counts by HRP type (major+sub, both regions)", "Results; Fig. 3a",
-            f"Dispersion {OLD_VALUES['Q2_dispersion_n']}, Near-river {OLD_VALUES['Q2_near_n']}",
-            ", ".join(f"{k} {int(v)}" for k, v in q2.sort_values(ascending=False).items()))
-        for lev in ["major", "sub", "major+sub"]:
-            add(f"Quadrant composition, {lev}", "Fig. S9", "",
-                "; ".join(f"{reg} (N={pq(lev, reg, 'Q1')[2]}): " + ", ".join(f"{q} {pq(lev, reg, q)[0]:.1f}%"
-                                                                            for q in ["Q1", "Q2", "Q3", "Q4"])
-                          for reg in ["North", "South"]))
-    else:
-        add("Quadrant numbers (Fig. 3a, S9)", "Results; Fig. 3a", "", "not computed", "set GDP_RASTER")
-    st, tests = S["fig3b_chain_stats"], S["fig3b_tests"]
-    first = f"{HIST_INTERVALS[0][0]}-{HIST_INTERVALS[0][1]}"
-    for lev in ["major", "major+sub"]:
-        r = st[(st.scenario == "historical") & (st.interval == first) & (st.level == lev) & (st.HRP_type == "Near-river")]
-
-        def fmt(reg):
-            x = r[r.region == reg]
-            if not len(x):
-                return "nan"
-            x = x.iloc[0]
-            return f"{x['median']:.3f} [{x.q25:.3f}, {x.q75:.3f}] (n={int(x.n)})"
-
-        t = tests[(tests.family == "chain") & (tests.scenario == "historical") & (tests.interval == first)
-                  & (tests.HRP_type == "Near-river")]
-        add(f"Near-river median index {first} [IQR], South vs North, {lev}", "Results; Fig. 3b",
-            f"{OLD_VALUES['near_first_interval_south']} vs {OLD_VALUES['near_first_interval_north']} (means)",
-            f"{fmt('South')} vs {fmt('North')}", f"MW p (majors) = {float(t.MW_p.iloc[0]) if len(t) else np.nan:.3g}")
-    nd = S["ns_difference"]
-    ndc = nd[nd.family == "cumulative"]
-    col = "median_South_minus_North"
-    if col in ndc:
-        for lev in ["major", "major+sub"]:
-            d = ndc[(ndc.level == lev) & (ndc.HRP_type == "Dispersion")]
-            add(f"Dispersion: intervals with South median > North median, {lev}", "Results; Fig. 3b", "all intervals",
-                f"{int((d[col] > 0).sum())} of {int(d[col].notna().sum())}",
-                "cumulative intervals (historical from 1990, future from 2020)")
-        late = ndc[(ndc.scenario != "historical") & (ndc.y2 > 2030) & (ndc.level == "major+sub") & (ndc.HRP_type != "All")]
-        if len(late):
-            g = late.assign(a=late[col].abs()).groupby("scenario").a.mean()
-            add("Mean |South - North| of medians after 2030 by scenario (major+sub, three types)", "Results; Fig. S11",
-                "largest under SSP3-8.5", ", ".join(f"{k}: {v:.4f}" for k, v in g.items()), "cumulative from 2020")
-        s3 = ndc[(ndc.scenario == "SSP3-8.5") & (ndc.level == "major+sub") & (ndc.HRP_type != "All")]
-        if len(s3) and "median_South" in s3:
-            add("SSP3-8.5: South median > 1 by year and type (major+sub)", "Results; Fig. S11",
-                "South elevated through 2080",
-                ", ".join(f"{k}: {int((g.median_South > 1).sum())}/{len(g)}" for k, g in s3.groupby("HRP_type")),
-                "cumulative from 2020")
-    if "scenario_overlap" in S:
-        o = S["scenario_overlap"]
-        o = o[(o.level == "major+sub") & (o.family == "cumulative")]
-        add("Median |SSP2-4.5 - SSP2-8.5| by year (major+sub)", "Results; Fig. S10", "similar",
-            ", ".join(f"{r.interval}: {r['median']:.4f}" for _, r in o.iterrows()), "cumulative from 2020")
-    ft = S.get("future_trends")
-    if ft is not None and len(ft):
-        f3 = ft[(ft.scenario == "SSP3-8.5") & (ft.HRP_type == "All")]
-        add("SSP3-8.5 slope of median cumulative index per decade, North / South", "SI Fig. S11 (opposing trends)",
-            "opposing",
-            "; ".join(f"{lev}: " + " / ".join(f"{float(g.loc[g.region == r, 'theil_sen_per_decade'].iloc[0]):+.4f}"
-                                              if (g.region == r).any() else "nan" for r in ["North", "South"])
-                      for lev, g in f3.groupby("level")), "2020 = 1; descriptive")
-    if "decomp_summary" in S:
-        ds = S["decomp_summary"]
-        for r in ds[ds.level == "major"].itertuples():
-            add(f"Decomposition {r.scenario} {r.period}: climate / population / interaction (majors, medians)",
-                "Discussion; SI decomposition", "population > climate",
-                f"counts {r.count_climate_median:.1f}% / {r.count_population_median:.1f}% (n={r.n_count}, "
-                f"p={r.count_wilcoxon_p:.3g}); index {r.index_climate_median:.1f}% / {r.index_population_median:.1f}% / "
-                f"{r.index_interaction_median:.1f}% (n={r.n_index}, p={r.index_wilcoxon_p:.3g})",
-                "counts = Jiang et al. on exposed population; index = change_fe")
-    return pd.DataFrame(rows)
-
-
 def qa_table(lv, idx, units, inv, masks, grids, water_src, groups=""):
     rows = []
 
@@ -1741,7 +1611,7 @@ def qa_table(lv, idx, units, inv, masks, grids, water_src, groups=""):
         rows.append(dict(check=check, value=value, note=note))
 
     if groups:
-        add("PARTIAL RUN", groups, "only these groups; summaries are not manuscript values")
+        add("PARTIAL RUN", groups, "only these groups")
     if not SCENARIOS:
         add("HISTORICAL ONLY", True, "future scenarios and decomposition not computed")
     mj = units[units.level == "major"]
@@ -1962,7 +1832,6 @@ def main():
                                "gdp_pop_coverage_min": cov.min(axis=1, skipna=False).values})
     idx, annual, fut_levels, decomp, gcm_tab = build_indices(lv)
     S = summaries(units, idx, gdp_df, decomp, gcm_tab)
-    mn = manuscript_numbers(S, units)
     qa = qa_table(lv, idx, units, inv, masks, grids, water_src, a.groups)
     U = units.drop(columns=["basin_shp"])
     idx_out = idx.merge(U, on="unit_key", how="left")
@@ -1973,7 +1842,7 @@ def main():
     files = dict(change_fe=idx_out, levels=lv[lv.hazard != "valid"].merge(U, on="unit_key", how="left"),
                  annual_share=annual.merge(U, on="unit_key", how="left"),
                  future_levels=fut_levels.merge(U, on="unit_key", how="left") if len(fut_levels) else fut_levels,
-                 coverage=cov.merge(U, on="unit_key", how="left"), manuscript_numbers=mn, qa=qa)
+                 coverage=cov.merge(U, on="unit_key", how="left"), qa=qa)
     if gr is not None:
         files["gdp_by_year"] = gr
     if len(gcm_tab):
@@ -1991,8 +1860,8 @@ def main():
         d = S["decomp"][cols]
         d[d.level == "major"].to_csv(out / "flood_driver_counterfactuals.csv", index=False, encoding="utf-8-sig")
         d[d.level == "sub"].to_csv(out / "flood_driver_counterfactuals_subbasins.csv", index=False, encoding="utf-8-sig")
-    write_excel(out / "flood_exposure_v3.xlsx", [
-        ("Definitions", pd.DataFrame({"Definitions": __doc__.splitlines()})), ("Manuscript numbers", mn), ("QA", qa),
+    write_excel(out / "flood_exposure.xlsx", [
+        ("Definitions", pd.DataFrame({"Definitions": __doc__.splitlines()})), ("QA", qa),
         ("Fig3a units", S["fig3a_units"]), ("Fig3a valid N", S["fig3a_valid_n"]),
         ("Fig3a quadrants", S.get("fig3a_counts")), ("Index above 1", S["fe_above1"]),
         ("Fig3b cumulative", S["fig3b_cumulative_stats"]), ("Fig3b chain", S["fig3b_chain_stats"]),
@@ -2011,7 +1880,6 @@ def main():
         globpop=inv["globpop"], ssp={f"{k[0]}_{k[1]}": v for k, v in inv["ssp"].items()}, hazards=inv["hazards"]))
     (out / "config.json").write_text(json.dumps(cfg, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     shutil.copy2(__file__, out / Path(__file__).name)
-    print("\n" + mn.to_string(index=False))
     print(f"\nOutput: {out}  ({(time.time() - t0) / 60:.1f} min)")
 
 

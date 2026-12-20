@@ -20,7 +20,7 @@ from scipy import stats
 
 RUN_DIR = Path(_DATA_PATHS["HRP_RUN"])
 STATIC_CSV = RUN_DIR / "main/static_hrp.csv"
-REGION_CSV = RUN_DIR / "downstream_20261019_165337/regions.csv"
+REGION_CSV = Path(_DATA_PATHS["REGION_CSV"])
 ANNUAL_CSV = RUN_DIR / "main/annual_hrp.csv"
 OUT_DIR = Path(__file__).resolve().parent / ("results_" + datetime.now().strftime("%Y%m%d_%H%M%S"))
 
@@ -305,7 +305,7 @@ def main():
 
     p1, p2 = (f"{a}–{b}" for a, b in PERIODS.values())
     readme = pd.DataFrame({"item": [
-        "Periods", "Threshold T", "Zone rule", "Current Fig. 2B (check)", "Main result (within-zone change)",
+        "Periods", "Threshold T", "Zone rule", "Quantile-based summary", "Main result (within-zone change)",
         "Decomposition", "Annual zones", "Pooled-profile zones (reference only)", "Annual check", "Regions"],
         "definition": [
         f"P1 = {p1}, P2 = {p2}",
@@ -319,11 +319,11 @@ def main():
         "Zone identified for every basin and year, as agglomeration_share_pct in annual_hrp; years without a zone "
         "count as 0, so this also reflects zones appearing or disappearing",
         "Fig. 1 rule applied to the pooled regional profiles. Zones of different basins blur when profiles are "
-        "pooled, so this interval is not a basin concentration zone; not for the figure",
+        "pooled, so this interval is not a basin concentration zone",
         note, f"regions.csv: {REGION_CSV}"]})
     with pd.ExcelWriter(out / "fig2b_zone_shares.xlsx", engine="openpyxl") as xw:
         for name, df in [("README", readme), ("main within-zone", Bs), ("basins by period", B),
-                         ("annual zones", As), ("annual basin means", Ab), ("current B check", sext),
+                         ("annual zones", As), ("annual basin means", Ab), ("quantile summary", sext),
                          ("pooled-profile zones", pz), ("pooled curves", curves)]:
             df.to_excel(xw, sheet_name=name, index=False)
 
@@ -337,13 +337,13 @@ def main():
     for region in REGIONS:
         q = Bs[Bs.region.eq(region) & Bs.static_type.eq("All")].iloc[0]
         L.append(f"   {region} (n = {q.n_with_zone_P1}; {q.n_without_zone_P1} additional basins have no P1 zone): "
-                 f"{q.pooled_P1_pct:.2f}% → {q.pooled_P2_fixed_pct:.2f}%（{q.basin_mean_P1_pct:.2f}% → "
+                 f"{q.pooled_P1_pct:.2f}% -> {q.pooled_P2_fixed_pct:.2f}% ({q.basin_mean_P1_pct:.2f}% -> "
                  f"{q.basin_mean_P2_fixed_pct:.2f}%); {q.n_increase_fixed}/{q.n_with_zone_P1} increased; "
                  f"paired Wilcoxon P = {q.wilcoxon_p_fixed:.3g}")
     L += ["", "3. Population-weighted decomposition (percentage points): total = within-zone + boundary change"]
     for region in REGIONS:
         q = Bs[Bs.region.eq(region) & Bs.static_type.eq("All")].iloc[0]
-        L.append(f"   {region}: {q.total_change_pp:+.2f} = {q.within_zone_change_pp:+.2f} {q.boundary_change_pp:+.2f}；"
+        L.append(f"   {region}: {q.total_change_pp:+.2f} = {q.within_zone_change_pp:+.2f} {q.boundary_change_pp:+.2f}; "
                  f"median zone width {q.median_width_P1:g} -> {q.median_width_P2:g} bands; wider {q.n_wider_P2}, narrower "
                  f"{q.n_narrower_P2}, zone lost in P2 {q.n_zone_lost_P2}")
     L += ["", "   By static type (population-weighted within-zone change):"]
@@ -357,14 +357,14 @@ def main():
                 L.append(f"   {region} {t} (n = 0/{q.n_basins}): no P1 concentration zones")
                 continue
             p = f"P = {q.wilcoxon_p_fixed:.3g}" if np.isfinite(q.wilcoxon_p_fixed) else "Too few basins for testing"
-            L.append(f"   {region} {t} (n = {q.n_with_zone_P1}/{q.n_basins}): {q.pooled_P1_pct:.2f}% → "
+            L.append(f"   {region} {t} (n = {q.n_with_zone_P1}/{q.n_basins}): {q.pooled_P1_pct:.2f}% -> "
                      f"{q.pooled_P2_fixed_pct:.2f}%; {q.n_increase_fixed} increased; {p}")
     L += ["", "4. Annual zones: agglomeration_share_pct; years without a zone receive zero:"]
     for region in REGIONS:
         q = As[As.region.eq(region) & As.static_type.eq("All")].iloc[0]
         L.append(f"   {region} (n = {q.n_basins}): {q.pooled_P1_pct:.2f}% -> {q.pooled_P2_pct:.2f}% (basin means "
                  f"{q.basin_mean_P1_pct:.2f}% -> {q.basin_mean_P2_pct:.2f}%, P = {q.wilcoxon_p:.3g}); basin-years without zones "
-                 f"{q.basin_years_without_zone_P1} → {q.basin_years_without_zone_P2}")
+                 f"{q.basin_years_without_zone_P1} -> {q.basin_years_without_zone_P2}")
     L += ["", "5. Reference: classification of pooled profiles:"]
     for region in REGIONS:
         q = pz[pz.region.eq(region)].set_index("period")

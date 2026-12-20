@@ -792,8 +792,7 @@ def main():
                                       encoding="utf-8")
     LOG.info("Completed: %s", json.dumps(result, ensure_ascii=False))
     if passed_geometry and excluded_river / passed_geometry > 0.10:
-        LOG.warning("WARNING: more than 10% of geometric selections failed the river check; "
-                    "decide how to handle this before any HRP computation.")
+        LOG.warning("WARNING: more than 10% of geometric selections failed the river check.")
 
 
 if __name__ == "__main__":
